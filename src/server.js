@@ -29,7 +29,7 @@ function emitRunEvent(runId, event) {
   }
 }
 
-export function createApp() {
+export function createApp({ frontendMiddleware } = {}) {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
   app.use(express.urlencoded({ extended: true, limit: '5mb' }));
@@ -48,7 +48,11 @@ export function createApp() {
   });
 
   // Serve the resume-only frontend
-  app.use(express.static(path.join(config.rootDir, 'public')));
+  if (frontendMiddleware) {
+    app.use(frontendMiddleware);
+  } else {
+    app.use(express.static(path.join(config.rootDir, 'public')));
+  }
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -72,9 +76,18 @@ export function createApp() {
     }
 
     const runId = crypto.randomUUID();
-    // Preserve original file extension so Workday accepts the uploaded resume filename
-    const safeExt = path.extname(req.file.originalname) || '.pdf';
-    const finalResumePath = `${req.file.path}${safeExt}`;
+    // Sanitize filename (strip special characters/spaces) so Workday upload never rejects it
+    const safeExt = (path.extname(req.file.originalname) || '.pdf').toLowerCase().replace(/[^.a-z0-9]/g, '');
+    const safeBase = path
+      .basename(req.file.originalname, path.extname(req.file.originalname))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'resume';
+    const finalResumePath = path.join(
+      config.storage.uploadsDir,
+      `${safeBase}-${runId.slice(0, 8)}${safeExt || '.pdf'}`
+    );
     await fs.rename(req.file.path, finalResumePath);
 
     let explicitUrls = [];

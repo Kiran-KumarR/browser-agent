@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import { config } from './config.js';
 import { parseResumeFile } from './services/resumeParser.js';
 import { resolveTargetJobs } from './services/jobDiscovery.js';
 import { runWorkdayApplication } from './agent/workdayAgent.js';
@@ -18,12 +20,14 @@ function parseArgs(argv) {
 
 async function main() {
   const { resume, urls } = parseArgs(process.argv);
-  if (!resume) {
+  const selectedResume =
+    resume || (fs.existsSync(config.storage.defaultResumePath) ? config.storage.defaultResumePath : '');
+  if (!selectedResume) {
     console.error('Usage: yarn cli --resume <path-to-resume.pdf|docx|txt> [--url <workday-job-url>]');
     process.exit(1);
   }
 
-  const resolvedPath = path.resolve(resume);
+  const resolvedPath = path.resolve(selectedResume);
   console.log(`[1/3] Parsing resume: ${resolvedPath}`);
   const { profile, resumePath } = await parseResumeFile(resolvedPath);
   console.log(`      Candidate: ${profile.fullName} <${profile.email}>`);

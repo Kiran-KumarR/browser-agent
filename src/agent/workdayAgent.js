@@ -37,7 +37,7 @@ export async function runWorkdayApplication({
 
   const tenantKey = extractTenantKey(job.url);
   const account = await accountStore.getOrCreateAccount(job.url, applicantEmail);
-  const systemInstruction = buildSystemPrompt({ profile, account, job });
+  const systemInstruction = buildSystemPrompt({ profile, account, job, resumePath });
 
   onEvent({
     type: 'status',

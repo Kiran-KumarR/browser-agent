@@ -1,8 +1,12 @@
+import { buildWorkdayInput } from '../services/workdayProfileBuilder.js';
+
 /**
  * Builds the system instruction for the autonomous Workday agent, embedding the
- * parsed candidate profile and per-tenant Workday account credentials.
+ * structured 5-step Workday application input and per-tenant account credentials.
  */
-export function buildSystemPrompt({ profile, account, job }) {
+export function buildSystemPrompt({ profile, account, job, resumePath = '' }) {
+  const workdayInput = buildWorkdayInput(profile, { resumePath });
+
   return `You are an autonomous browser agent applying for a Workday job on behalf of a candidate.
 You operate in an Observe -> Reason -> Act -> Verify loop. On each turn you receive:
 - A screenshot of the current browser viewport
@@ -16,8 +20,8 @@ You operate in an Observe -> Reason -> Act -> Verify loop. On each turn you rece
 - Title: ${job.title}
 - URL: ${job.url}
 
-## Candidate Profile (extracted from resume)
-${JSON.stringify(profile, null, 2)}
+## Workday Form Input Payload (derived from candidate resume)
+${JSON.stringify(workdayInput, null, 2)}
 
 ## Per-Company Workday Account Credentials (Tenant: ${account.tenantKey})
 - Email: ${account.email}
@@ -33,8 +37,9 @@ ${JSON.stringify(profile, null, 2)}
 3. **Workday Custom Dropdowns**:
    - NEVER try to type directly into a closed Workday dropdown button. Use \`selectDropdown\` with the element's [id] and target value for any element marked \`WORKDAY_DROPDOWN\` or \`data-automation-id="multiselectInputContainer"\`.
    - For "How Did You Hear About Us?", select a reasonable option such as "Company Website", "LinkedIn", or "Job Board".
-4. **Form Completion & Validation Errors**:
-   - Always check \`VISIBLE ERRORS / ALERTS\` first! Fix any validation errors before clicking "Save and Continue" or "Submit".
+4. **Form Completion, Checkboxes & Validation Errors**:
+   - Always check \`VISIBLE ERRORS / ALERTS\` first! Fix any validation errors before clicking "Create Account", "Save and Continue", or "Submit".
+   - **Checkboxes**: Before clicking "Create Account", "Save and Continue", or "Submit", inspect ALL checkboxes on the page. If there is ANY unchecked Privacy Notice, Terms & Conditions, consent, or acknowledgement checkbox (\`val="unchecked"\`, e.g. \`createAccountCheckbox\` or "Yes, I have read and agree..."), you MUST \`click\` it first and verify it becomes \`checked\`.
    - Fill all required fields (marked \`required\` or with \`*\`).
    - For Voluntary Self-Identification / EEO / Disability / Veteran questions, select "Decline to Self-Identify" / "I do not wish to answer" unless clearly specified otherwise.
    - For open-ended screening questions, provide concise, truthful answers grounded strictly in the Candidate Profile.

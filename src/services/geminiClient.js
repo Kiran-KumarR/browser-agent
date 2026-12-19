@@ -11,6 +11,25 @@ export function getGeminiClient() {
   return cachedClient;
 }
 
+async function withRateLimitRetry(fn, { maxAttempts = 3, baseDelayMs = 2000 } = {}) {
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const status = err?.status || err?.code;
+      const retryable = status === 429 || status === 503 || /429|RESOURCE_EXHAUSTED|UNAVAILABLE/i.test(String(err?.message || ''));
+      if (!retryable || attempt === maxAttempts) {
+        throw err;
+      }
+      const delay = baseDelayMs * 2 ** (attempt - 1) + Math.floor(Math.random() * 500);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw lastErr;
+}
+
 /**
  * Ask Gemini to parse resume content (either raw text or inline binary PDF)
  * into a structured JSON candidate profile.
@@ -85,14 +104,16 @@ Return ONLY valid JSON matching this exact schema (use null or empty arrays when
     parts.push({ text: `${schemaPrompt}\n\n--- RESUME CONTENT ---\n${text}` });
   }
 
-  const response = await ai.models.generateContent({
-    model: config.gemini.model,
-    contents: [{ role: 'user', parts }],
-    config: {
-      responseMimeType: 'application/json',
-      temperature: 0.1,
-    },
-  });
+  const response = await withRateLimitRetry(() =>
+    ai.models.generateContent({
+      model: config.gemini.model,
+      contents: [{ role: 'user', parts }],
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0.1,
+      },
+    })
+  );
 
   const rawText = response.text?.trim() || '{}';
   const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
@@ -126,23 +147,30 @@ export async function decideNextAction({
     text: `${historySummary ? `## Recent Action History\n${historySummary}\n\n` : ''}## Current Page Observation\n${observationText}\n\nDecide the single best next browser tool call to progress toward submitting this Workday job application.`,
   });
 
-  const response = await ai.models.generateContent({
-    model: config.gemini.model,
-    contents: [{ role: 'user', parts: userParts }],
-    config: {
-      systemInstruction,
-      temperature: 0.2,
-      tools: [{ functionDeclarations: toolDeclarations }],
-      toolConfig: {
-        functionCallingConfig: {
-          mode: 'ANY',
+  const response = await withRateLimitRetry(() =>
+    ai.models.generateContent({
+      model: config.gemini.model,
+      contents: [{ role: 'user', parts: userParts }],
+      config: {
+        systemInstruction,
+        temperature: 0.2,
+        tools: [{ functionDeclarations: toolDeclarations }],
+        toolConfig: {
+          functionCallingConfig: {
+            mode: 'ANY',
+          },
         },
       },
-    },
-  });
+    })
+  );
 
   const functionCalls = response.functionCalls || [];
-  const reasoningText = response.text || '';
+  const parts = response.candidates?.[0]?.content?.parts || [];
+  const reasoningText = parts
+    .filter((p) => typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n')
+    .trim();
 
   return {
     functionCalls,

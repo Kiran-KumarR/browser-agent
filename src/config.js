@@ -24,7 +24,7 @@ export const config = {
 
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || '',
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
   },
 
   browser: {
@@ -41,6 +41,9 @@ export const config = {
   storage: {
     dataDir: path.resolve(ROOT_DIR, process.env.DATA_DIR || 'data'),
     uploadsDir: path.resolve(ROOT_DIR, process.env.UPLOADS_DIR || 'uploads'),
+    defaultResumePath: process.env.DEFAULT_RESUME_PATH
+      ? path.resolve(ROOT_DIR, process.env.DEFAULT_RESUME_PATH)
+      : path.resolve(ROOT_DIR, 'kiran-resume.pdf'),
     accountStorePath: path.resolve(
       ROOT_DIR,
       process.env.ACCOUNT_STORE_PATH || path.join('data', 'accounts.json')

@@ -10,8 +10,10 @@ COPY package.json yarn.lock .yarnrc.yml ./
 RUN yarn install --immutable
 
 COPY src ./src
+COPY client ./client
 COPY public ./public
 
+RUN yarn build:ui
 RUN mkdir -p /app/data /app/uploads
 
 ENV NODE_ENV=production

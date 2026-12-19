@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { chromium } from 'playwright';
 
 import {
   AccountStore,
@@ -16,7 +17,13 @@ import {
   waitForVerificationEmail,
 } from '../src/services/emailVerifier.js';
 import { normalizeProfile, parseResumeFile } from '../src/services/resumeParser.js';
-import { formatObservationForGemini } from '../src/browser/domMapper.js';
+import { buildWorkdayInput } from '../src/services/workdayProfileBuilder.js';
+import {
+  extractWorkdayUrlsFromSearchHtml,
+  resolveTargetJobs,
+} from '../src/services/jobDiscovery.js';
+import { formatObservationForGemini, mapInteractiveDom } from '../src/browser/domMapper.js';
+import { executeBrowserTool } from '../src/browser/actions.js';
 import { runWorkdayApplication } from '../src/agent/workdayAgent.js';
 import { createApp } from '../src/server.js';
 
@@ -121,6 +128,51 @@ test('resumeParser reads resume file and normalizes candidate profile', async ()
   await fs.rm(tmpDir, { recursive: true, force: true });
 });
 
+test('buildWorkdayInput infers India/Karnataka and normalizes social links for Workday validation', () => {
+  const normalized = normalizeProfile({
+    firstName: 'Kiran',
+    lastName: 'Kumar R',
+    email: 'kkr1392001@gmail.com',
+    phone: '9008765605',
+    phoneCountryCode: '+91',
+    location: { city: 'Bengaluru', state: 'KA', country: 'United States' },
+    links: { linkedin: 'linkedin/kiran', github: 'github/kiran' },
+    languages: [],
+  });
+
+  const wdInput = buildWorkdayInput(normalized, { resumePath: '/tmp/kiran-resume.pdf' });
+  assert.equal(wdInput.myInformation.country, 'India');
+  assert.equal(wdInput.myInformation.state, 'Karnataka');
+  assert.equal(wdInput.myInformation.phoneDeviceType, 'Mobile');
+  assert.equal(wdInput.myExperience.linkedin, 'https://www.linkedin.com/in/kiran');
+  assert.equal(wdInput.myExperience.github, 'https://github.com/kiran');
+  assert.deepEqual(wdInput.myExperience.languages, ['English']);
+});
+
+test('resolveTargetJobs falls back to zero-quota web search when Gemini grounding returns 429', async () => {
+  const html = `
+    <a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fnvidia.wd5.myworkdayjobs.com%2Fen-US%2FNVIDIAExternalCareerSite%2Fjob%2FSoftware-Engineer">Nvidia</a>
+  `;
+  const extracted = extractWorkdayUrlsFromSearchHtml(html, 3);
+  assert.equal(extracted.length, 1);
+  assert.equal(extracted[0].company, 'nvidia');
+
+  const jobs = await resolveTargetJobs(
+    { targetRoles: ['Software Engineer'], location: { city: 'Bengaluru' } },
+    [],
+    {
+      discoverFn: async () => {
+        const err = new Error('429 RESOURCE_EXHAUSTED');
+        err.status = 429;
+        throw err;
+      },
+      fallbackDiscoverFn: async () => extracted,
+    }
+  );
+  assert.equal(jobs.length, 1);
+  assert.match(jobs[0].url, /nvidia\.wd5\.myworkdayjobs\.com/);
+});
+
 test('formatObservationForGemini includes Workday dropdowns, listbox options, and validation errors', () => {
   const text = formatObservationForGemini({
     url: 'https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/123/apply',
@@ -154,6 +206,94 @@ test('formatObservationForGemini includes Workday dropdowns, listbox options, an
   assert.match(text, /VISIBLE ERRORS \/ ALERTS/);
   assert.match(text, /OPEN DROPDOWN OPTIONS/);
   assert.match(text, /LinkedIn/);
+});
+
+test('DOM mapper and typing target only the frontmost Workday dialog', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <h1>Background form</h1>
+      <label>Email <input id="background" type="email"></label>
+      <div role="alert">Background error</div>
+      <div data-behavior-click-outside-close="topmost"
+           style="position:fixed;inset:0;background:white;z-index:10">
+        <h2>Create account</h2>
+        <label>Email <input id="active" type="email"></label>
+        <label><input type="checkbox" style="opacity:0">Terms</label>
+        <label>Resume <input type="file" style="opacity:0"></label>
+        <div role="alert">Active error</div>
+      </div>
+    `);
+    let observation = await mapInteractiveDom(page);
+    assert.equal(observation.elements.length, 3);
+    assert.deepEqual(observation.headings, ['Create account']);
+    assert.deepEqual(observation.errors, ['Active error']);
+    const email = observation.elements.find((el) => el.type === 'email');
+    const result = await executeBrowserTool(page, 'type', {
+      elementId: email.id, text: 'test@example.com', clear: true,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(await page.locator('#active').inputValue(), 'test@example.com');
+    assert.equal(await page.locator('#background').inputValue(), '');
+
+    await page.evaluate(() => {
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.style.cssText = 'position:fixed;inset:0;background:white;z-index:20';
+      dialog.innerHTML = '<h2>Sign in</h2><label>Email <input id="front" type="email"></label>';
+      document.body.append(dialog);
+    });
+    await assert.rejects(
+      executeBrowserTool(page, 'type', { elementId: email.id, text: 'wrong@example.com' }),
+      /stale or blocked by the active dialog/
+    );
+    observation = await mapInteractiveDom(page);
+    assert.equal(observation.elements.length, 1);
+    assert.deepEqual(observation.headings, ['Sign in']);
+    await executeBrowserTool(page, 'type', {
+      elementId: observation.elements[0].id, text: 'front@example.com',
+    });
+    assert.equal(await page.locator('#front').inputValue(), 'front@example.com');
+    assert.equal(await page.locator('#active').inputValue(), 'test@example.com');
+
+    await page.locator('[role="dialog"]').evaluate((el) => el.remove());
+    await page.locator('[data-behavior-click-outside-close]').evaluate((el) => el.remove());
+    observation = await mapInteractiveDom(page);
+    assert.equal(observation.elements.length, 1);
+    assert.deepEqual(observation.headings, ['Background form']);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('DOM mapper preserves offscreen fields and exposed listbox portals while ignoring inert content', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <div inert><input type="text"></div>
+      <div aria-hidden="true"><input type="text"></div>
+      <input id="offscreen" style="position:absolute;top:2000px" type="text">
+    `);
+    let observation = await mapInteractiveDom(page);
+    assert.equal(observation.elements.length, 1);
+    await page.setContent(`
+      <input id="background" type="text">
+      <div role="dialog" style="position:fixed;inset:0;background:white;z-index:10">
+        <input type="text">
+      </div>
+      <div role="listbox" style="position:fixed;top:100px;left:100px;z-index:20;background:white">
+        <div role="option">Company Website</div>
+      </div>
+    `);
+    observation = await mapInteractiveDom(page);
+    assert.equal(observation.elements.length, 2);
+    assert.deepEqual(observation.openListboxOptions, ['Company Website']);
+    assert.equal(await page.locator('#background').getAttribute('data-agent-id'), null);
+  } finally {
+    await browser.close();
+  }
 });
 
 test('workdayAgent completes Observe -> Reason -> Act -> Verify loop with email verification and done()', async () => {

@@ -1,7 +1,7 @@
 services:
-  workday-ai-agent:
+  jobify-ai-agent:
     build: .
-    container_name: workday-ai-agent
+    container_name: jobify-ai-agent
     ports:
       - "${PORT:-3000}:3000"
     env_file:

@@ -3,6 +3,7 @@ import path from 'node:path';
 import mammoth from 'mammoth';
 import { config } from '../config.js';
 import { parseResumeWithGemini } from './geminiClient.js';
+import { inferCountryAndState, normalizeUrl } from './workdayProfileBuilder.js';
 
 /**
  * Extracts raw text from PDF, DOCX, or TXT/MD resume files.
@@ -64,6 +65,8 @@ export function normalizeProfile(raw = {}) {
   const lastName = raw.lastName || nameParts.slice(1).join(' ') || 'Applicant';
 
   const email = config.email.applicantEmailOverride || raw.email || '';
+  const phoneCountryCode = raw.phoneCountryCode || '+1';
+  const { country, state } = inferCountryAndState(raw.location || {}, phoneCountryCode);
 
   return {
     firstName,
@@ -71,18 +74,18 @@ export function normalizeProfile(raw = {}) {
     fullName,
     email,
     phone: raw.phone || '',
-    phoneCountryCode: raw.phoneCountryCode || '+1',
+    phoneCountryCode,
     location: {
       addressLine1: raw.location?.addressLine1 || '',
       city: raw.location?.city || '',
-      state: raw.location?.state || '',
+      state,
       postalCode: raw.location?.postalCode || '',
-      country: raw.location?.country || 'United States',
+      country,
     },
     links: {
-      linkedin: raw.links?.linkedin || '',
-      github: raw.links?.github || '',
-      portfolio: raw.links?.portfolio || '',
+      linkedin: normalizeUrl(raw.links?.linkedin, 'linkedin'),
+      github: normalizeUrl(raw.links?.github, 'github'),
+      portfolio: normalizeUrl(raw.links?.portfolio, 'portfolio'),
     },
     summary: raw.summary || '',
     yearsOfExperience: Number.isFinite(Number(raw.yearsOfExperience))
@@ -93,7 +96,8 @@ export function normalizeProfile(raw = {}) {
     workExperience: Array.isArray(raw.workExperience) ? raw.workExperience : [],
     education: Array.isArray(raw.education) ? raw.education : [],
     certifications: Array.isArray(raw.certifications) ? raw.certifications : [],
-    languages: Array.isArray(raw.languages) ? raw.languages : ['English'],
+    languages:
+      Array.isArray(raw.languages) && raw.languages.length > 0 ? raw.languages : ['English'],
     workAuthorization: {
       authorizedToWork: raw.workAuthorization?.authorizedToWork ?? true,
       requiresSponsorship: raw.workAuthorization?.requiresSponsorship ?? false,

@@ -1,8 +1,17 @@
 import { config } from '../config.js';
 import { humanDelay, randomInt } from './stealthBrowser.js';
+import { markActiveInteractionScope } from './interactionScope.js';
 
-function getLocatorByAgentId(page, elementId) {
-  return page.locator(`[data-agent-id="${elementId}"]`).first();
+async function getLocatorByAgentId(page, elementId) {
+  if (!Number.isInteger(Number(elementId)) || Number(elementId) < 1) {
+    throw new Error('A positive integer elementId from the latest observation is required.');
+  }
+  await page.evaluate(markActiveInteractionScope);
+  const locator = page.locator(`[data-agent-id="${Number(elementId)}"]`).first();
+  if (await locator.count() === 0) {
+    throw new Error(`Element [${elementId}] is stale or blocked by the active dialog. Use a fresh observation and target the frontmost dialog.`);
+  }
+  return locator;
 }
 
 /**
@@ -34,7 +43,7 @@ async function typeHuman(page, locator, text, { clear = true } = {}) {
  *   3. Native `<select>` elements as fallback
  */
 export async function executeSelectDropdown(page, { elementId, value, searchText }) {
-  const locator = getLocatorByAgentId(page, elementId);
+  const locator = await getLocatorByAgentId(page, elementId);
   await locator.waitFor({ state: 'attached', timeout: 10_000 });
   await locator.scrollIntoViewIfNeeded().catch(() => {});
 
@@ -98,10 +107,17 @@ export async function executeSelectDropdown(page, { elementId, value, searchText
 
   const matchedText = await clickBestMatchingOption(options, value);
   if (!matchedText) {
+    const visibleOptions = [];
+    for (let i = 0; i < Math.min(optionCount, 20); i += 1) {
+      const txt = ((await options.nth(i).innerText().catch(() => '')) || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (txt) visibleOptions.push(txt);
+    }
     await page.keyboard.press('Escape').catch(() => {});
     return {
       ok: false,
-      detail: `No dropdown option matched "${value}" among ${optionCount} visible options.`,
+      detail: `No dropdown option matched "${value}" among ${optionCount} visible options. Available options: ${visibleOptions.join(', ')}`,
     };
   }
 
@@ -158,16 +174,61 @@ export async function executeBrowserTool(page, toolName, args = {}, context = {}
 
   switch (toolName) {
     case 'click': {
-      const locator = getLocatorByAgentId(page, args.elementId);
-      await locator.waitFor({ state: 'visible', timeout: 10_000 });
+      const locator = await getLocatorByAgentId(page, args.elementId);
+      await locator.waitFor({ state: 'attached', timeout: 10_000 });
       await locator.scrollIntoViewIfNeeded().catch(() => {});
+
+      const elInfo = await locator.evaluate((el) => ({
+        tag: el.tagName.toLowerCase(),
+        type: el.getAttribute('type') || '',
+        role: el.getAttribute('role') || '',
+        id: el.id || '',
+      }));
+
+      // Workday often visually hides <input type="checkbox"> with opacity:0 under a styled label/box
+      if (
+        (elInfo.tag === 'input' && (elInfo.type === 'checkbox' || elInfo.type === 'radio')) ||
+        elInfo.role === 'checkbox'
+      ) {
+        try {
+          if (elInfo.tag === 'input') {
+            await locator.check({ force: true, timeout: 8_000 });
+          } else {
+            await locator.click({ force: true, timeout: 8_000 });
+          }
+        } catch {
+          if (elInfo.id) {
+            const label = page.locator(`label[for="${elInfo.id}"]`).first();
+            if ((await label.count()) > 0) {
+              await label.click({ force: true, timeout: 8_000 });
+            } else {
+              await locator.click({ force: true, timeout: 8_000 });
+            }
+          } else {
+            await locator.click({ force: true, timeout: 8_000 });
+          }
+        }
+        const nowChecked = await locator
+          .evaluate((el) =>
+            el.tagName.toLowerCase() === 'input'
+              ? Boolean(el.checked)
+              : el.getAttribute('aria-checked') === 'true'
+          )
+          .catch(() => true);
+        return {
+          ok: true,
+          detail: `Toggled checkbox/radio [${args.elementId}] (checked=${nowChecked})`,
+        };
+      }
+
+      await locator.waitFor({ state: 'visible', timeout: 10_000 });
       await locator.click({ timeout: 10_000 });
       await page.waitForLoadState('domcontentloaded', { timeout: 8_000 }).catch(() => {});
       return { ok: true, detail: `Clicked element [${args.elementId}]` };
     }
 
     case 'type': {
-      const locator = getLocatorByAgentId(page, args.elementId);
+      const locator = await getLocatorByAgentId(page, args.elementId);
       await locator.waitFor({ state: 'visible', timeout: 10_000 });
       await typeHuman(page, locator, args.text ?? '', {
         clear: args.clear !== false,
@@ -192,7 +253,7 @@ export async function executeBrowserTool(page, toolName, args = {}, context = {}
       }
 
       if (args.elementId) {
-        const locator = getLocatorByAgentId(page, args.elementId);
+        const locator = await getLocatorByAgentId(page, args.elementId);
         const tag = await locator.evaluate((el) => el.tagName.toLowerCase()).catch(() => '');
         if (tag === 'input') {
           await locator.setInputFiles(filePath);

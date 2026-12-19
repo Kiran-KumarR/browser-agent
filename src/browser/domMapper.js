@@ -11,7 +11,10 @@
  *   4. Open `[role="listbox"]` popup options if any dropdown is currently expanded
  */
 
+import { markActiveInteractionScope } from './interactionScope.js';
+
 export async function mapInteractiveDom(page) {
+  await page.evaluate(markActiveInteractionScope);
   const domState = await page.evaluate(() => {
     const INTERACTIVE_SELECTOR = [
       'a[href]',
@@ -31,6 +34,7 @@ export async function mapInteractiveDom(page) {
       '[data-automation-id="multiselectInputContainer"]',
       '[data-automation-id*="dropdown"]',
       '[data-automation-id*="select"]',
+      '[data-automation-id*="checkbox"]',
       '[aria-haspopup="listbox"]',
     ].join(',');
 
@@ -39,15 +43,24 @@ export async function mapInteractiveDom(page) {
       el.removeAttribute('data-agent-id');
     });
 
+    const hasActiveScope = Boolean(document.querySelector('[data-agent-active-scope]'));
     const isVisible = (el) => {
       if (!el || !(el instanceof HTMLElement)) return false;
+      if (el.closest('[inert], [aria-hidden="true"]')) return false;
+      if (hasActiveScope && !el.closest('[data-agent-active-scope]')) return false;
       const style = window.getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+      }
+      // Keep file, checkbox, and radio inputs even when Workday visually hides them with opacity:0 / 1px overlay
+      if (el.tagName === 'INPUT' && (el.type === 'file' || el.type === 'checkbox' || el.type === 'radio')) {
+        const parentRect = el.parentElement?.getBoundingClientRect();
+        return Boolean(parentRect && parentRect.width > 0 && parentRect.height > 0);
+      }
+      if (style.opacity === '0') {
         return false;
       }
       const rect = el.getBoundingClientRect();
-      // Keep file inputs even if visually hidden (Workday hides <input type="file"> inside dropzones)
-      if (el.tagName === 'INPUT' && el.type === 'file') return true;
       return rect.width > 1 && rect.height > 1;
     };
 
@@ -112,6 +125,8 @@ export async function mapInteractiveDom(page) {
       let value = '';
       if (tag === 'input' && (type === 'checkbox' || type === 'radio')) {
         value = el.checked ? 'checked' : 'unchecked';
+      } else if (role === 'checkbox' || role === 'switch') {
+        value = el.getAttribute('aria-checked') === 'true' ? 'checked' : 'unchecked';
       } else if (tag === 'input' || tag === 'textarea' || tag === 'select') {
         value = String(el.value || '').slice(0, 100);
       } else if (
@@ -154,6 +169,7 @@ export async function mapInteractiveDom(page) {
     );
     const errors = [];
     for (const errEl of errorNodes) {
+      if (!isVisible(errEl)) continue;
       const txt = (errEl.innerText || errEl.getAttribute('aria-errormessage') || '')
         .replace(/\s+/g, ' ')
         .trim();

@@ -12,6 +12,7 @@ Instead of brittle hardcoded selectors, the agent runs an **Observe â†’ Reason â
 
 - **Per-Company Accounts & Email Verification**: Each company hosts an isolated Workday tenant (`*.wd*.myworkdayjobs.com`). `src/services/accountStore.js` generates strong Workday-compliant passwords and persists credentials per tenant. `src/services/emailVerifier.js` supports both **IMAP (`imapflow`)** and **inbound email webhooks** (`POST /api/webhooks/email` for Mailgun / Resend) to automatically open verification links or extract 6-digit OTPs.
 - **Custom Dropdowns (`data-automation-id="multiselectInputContainer"`)**: `src/browser/domMapper.js` and `src/browser/actions.js` click custom dropdown triggers, type search queries into inner inputs, wait for the portal `[role="listbox"]` popup in the document root, and click the best-matching `[role="option"]`.
+- **Stacked Authentication Dialogs**: Observations expose only the frontmost dialog and visible dropdown portals. Actions reject stale field IDs behind newly opened dialogs instead of repeatedly clicking covered inputs.
 - **CAPTCHA & Bot Detection**: `src/browser/stealthBrowser.js` uses `playwright-extra` + `puppeteer-extra-plugin-stealth`, randomized per-keystroke typing delays, realistic browser context settings, and Cloudflare/reCAPTCHA/hCaptcha detection.
 
 ## Repository Structure
@@ -68,6 +69,13 @@ workday-ai-agent/
    yarn start
    ```
    Open `http://localhost:3000` and drop your resume.
+
+   For development, use `yarn dev` instead. It serves React source through Vite:
+   JSX and CSS edits update automatically, and React Fast Refresh preserves UI
+   state (including the active run and event stream) for compatible component
+   edits. No manual rebuild or restart is needed. Backend edits automatically
+   restart Node; these reset in-memory runs, so avoid backend edits during an
+   application. Production still uses `yarn build:ui` followed by `yarn start`.
 
 4. **Or run via CLI**:
    ```bash
