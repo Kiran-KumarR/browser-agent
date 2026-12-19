@@ -1,5 +1,4 @@
-# Official Playwright image with Chromium + OS dependencies preinstalled
-FROM mcr.microsoft.com/playwright:v1.52.0-noble
+FROM node:22-bookworm-slim
 
 WORKDIR /app
 
@@ -8,6 +7,7 @@ RUN corepack enable
 
 COPY package.json yarn.lock .yarnrc.yml ./
 RUN yarn install --immutable
+RUN yarn exec playwright install --with-deps chromium
 
 COPY src ./src
 COPY client ./client
