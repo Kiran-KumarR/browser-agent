@@ -1,4 +1,4 @@
-# Workday AI Agent (Gemini + Stealth Playwright)
+# Browser AI Agent (Gemini + Stealth Playwright)
 
 An autonomous, deployment-ready AI agent that applies for Workday (`myworkdayjobs.com`) jobs using **Google Gemini** (`@google/genai`). **The only input it asks from you is your resume** (PDF, DOCX, or TXT).
 
@@ -246,6 +246,50 @@ Use a new image tag for each update and update the service's image reference.
 Do not publish the image publicly unless its bundled source code may be public;
 secrets, resumes, and account data must never be included in an image.
 
+##### Automatic deployment after pushing to main
+
+The [GitHub Actions workflow](.github/workflows/deploy-railway.yml) runs on pushes
+to `main` and supports manual **Actions -> Build and deploy to Railway -> Run
+workflow** runs on `main`. Other branches cannot deploy production. It tests the
+app, builds and pushes a Linux image, then requests
+a Railway redeployment. Railway does not automatically detect GHCR pushes;
+the workflow explicitly calls `railway redeploy`.
+
+One-time setup:
+
+1. In **Railway -> Project Settings -> Tokens**, create a **project token**
+   scoped to your production environment. In **GitHub repository -> Settings ->
+   Secrets and variables -> Actions -> Secrets**, add it as `RAILWAY_TOKEN`.
+   This is a Railway token, not a GitHub PAT or Gemini key.
+2. Copy the existing Railway service ID from its settings and add a GitHub
+   Actions **Variable** named `RAILWAY_SERVICE_ID`. The project token selects
+   the project/environment; the variable selects the service to redeploy.
+3. Keep the Railway service's Docker image source set to
+   `ghcr.io/<lowercase-github-owner>/jobify-ai-agent:railway-v1`.
+   For this repository, that is
+   `ghcr.io/kiran-kumarr/jobify-ai-agent:railway-v1`.
+   With automation, **`railway-v1` is a rolling tag**, updated on every successful
+   build. Each build also publishes an immutable `sha-<full-commit-sha>` tag
+   for rollback. Do not switch Railway to a SHA tag if you want subsequent
+   automated rolling-tag redeployments to pick up new images.
+4. In the GitHub package's **Package settings -> Manage Actions access**, grant
+   this repository **Write** access if it is not already allowed. The workflow
+   uses GitHub's automatic `GITHUB_TOKEN` with `packages: write`; no personal
+   GitHub push token needs to be stored as an Actions secret.
+5. Preserve the package visibility and Railway pull credentials configured
+   above. A workflow push does not make a private package public or remove the
+   Railway Pro requirement for private pulls.
+6. Commit and push the workflow and your changes to `main`. Check the Actions
+   run, then the Railway deployment logs and your domain's `/api/health`.
+   A green workflow confirms the redeploy request was accepted, not that the
+   application finished rolling out successfully.
+
+Deployments are serialized to avoid overlapping image pushes/redeploy requests.
+Changes still restart the service and interrupt active in-memory applications;
+avoid pushing to `main` during a live application. To roll back, set the Railway
+image source to a previous build's `sha-<full-commit-sha>` tag and deploy it;
+restore `railway-v1` when resuming automatic updates.
+
 **Access protection is required before public use:** this app currently has no
 user authentication. Do not expose an unprotected deployment containing resumes
 or account credentials; put it behind an authenticated HTTPS gateway.
@@ -256,7 +300,8 @@ access to the project and its credentials.
 
 Official references: [Dockerfiles](https://docs.railway.com/builds/dockerfiles),
 [Private registries](https://docs.railway.com/builds/private-registries),
-[Volumes](https://docs.railway.com/volumes), and
+[Volumes](https://docs.railway.com/volumes),
+[Railway redeploy CLI](https://docs.railway.com/cli/redeploy), and
 [Railway documentation](https://docs.railway.com/).
 
 ## Running Tests
