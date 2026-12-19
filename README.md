@@ -248,22 +248,32 @@ secrets, resumes, and account data must never be included in an image.
 
 ##### Automatic deployment after pushing to main
 
-The [GitHub Actions workflow](.github/workflows/deploy-railway.yml) runs on pushes
-to `main` and supports manual **Actions -> Build and deploy to Railway -> Run
-workflow** runs on `main`. Other branches cannot deploy production. It tests the
-app, builds and pushes a Linux image, then requests
+The [GitHub Actions workflow](.github/workflows/deploy-railway.yml) currently
+supports manual **Actions -> Build and deploy to Railway -> Run workflow** runs
+on `main`. Uncomment its `push` trigger to deploy automatically after pushes to
+`main`. Other branches cannot deploy production. It tests the app, builds and
+pushes a Linux image, then requests
 a Railway redeployment. Railway does not automatically detect GHCR pushes;
 the workflow explicitly calls `railway redeploy`.
 
 One-time setup:
 
-1. In **Railway -> Project Settings -> Tokens**, create a **project token**
-   scoped to your production environment. In **GitHub repository -> Settings ->
-   Secrets and variables -> Actions -> Secrets**, add it as `RAILWAY_TOKEN`.
-   This is a Railway token, not a GitHub PAT or Gemini key.
-2. Copy the existing Railway service ID from its settings and add a GitHub
-   Actions **Variable** named `RAILWAY_SERVICE_ID`. The project token selects
-   the project/environment; the variable selects the service to redeploy.
+1. In Railway's **Workspace settings -> Tokens**, create a **workspace token**
+   for the workspace containing this project. In **GitHub repository -> Settings
+   -> Secrets and variables -> Actions -> Secrets**, add it as
+   `RAILWAY_API_TOKEN`. Workspace/account tokens use `RAILWAY_API_TOKEN`;
+   production-scoped project tokens instead use `RAILWAY_TOKEN` and are not the
+   authentication mode configured by this workflow.
+   Never store tokens under GitHub Variables or include them in screenshots.
+   Delete any old plaintext token variable, revoke exposed tokens, and remove
+   the obsolete `RAILWAY_TOKEN` secret when switching to this setup.
+2. Copy the Railway-provided `RAILWAY_PROJECT_ID`, `RAILWAY_ENVIRONMENT_ID`, and
+   `RAILWAY_SERVICE_ID` for the deployed production service. Add each full ID as
+   a GitHub Actions repository **Variable** with the same name.
+   Railway injects these into its own builds/containers, not GitHub runners;
+   copying them is a one-time setup. Use complete IDs, not shortened suffixes.
+   The workflow authenticates and links the specified project/environment/service
+   before building, so invalid credentials or an inaccessible target fail early.
 3. Keep the Railway service's Docker image source set to
    `ghcr.io/<lowercase-github-owner>/jobify-ai-agent:railway-v1`.
    For this repository, that is
