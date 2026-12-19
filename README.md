@@ -234,6 +234,15 @@ access token. Follow steps 2-5 above for the remaining service configuration.
   then check package visibility. For private GHCR images, confirm Railway Pro
   and the service's valid `read:packages` registry token, save, and redeploy.
   Application variables such as `GEMINI_API_KEY` are not registry credentials.
+- **Actions reports Unauthorized while linking Railway:** adding a secret only
+  establishes that a value is present, not that Railway accepts it. For this
+  workspace-token workflow, use `RAILWAY_API_TOKEN` under GitHub repository
+  **Secrets**, not Variables. Create the token for the workspace that actually
+  owns the target project, and confirm your account can access that project.
+  Copy the complete token without surrounding quotes or whitespace; do not use
+  a project token, GitHub PAT, Gemini key, or token name as its value.
+  Replace a revoked or incorrectly copied token, then start a fresh workflow
+  run. Check the printed Railway CLI version when investigating compatibility.
 - **Deployment successful but no URL:** the service may still be unexposed.
   Generate a domain in Public Networking with target port `3000`.
 - **Health check fails:** check deployment logs, `HOST=0.0.0.0`, and `PORT=3000`.
