@@ -1,0 +1,13 @@
+services:
+  workday-ai-agent:
+    build: .
+    container_name: workday-ai-agent
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads
+    shm_size: "1gb"
+    restart: unless-stopped
